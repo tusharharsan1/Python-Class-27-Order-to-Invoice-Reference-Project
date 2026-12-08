@@ -75,6 +75,7 @@ On one laptop (Apple M4, Python 3.14, Kafka 4.4.0 with one broker), on 8 Decembe
 - `POST /orders` with the payment link: 201 in 0.044 to 0.103 seconds. The stock 10 became 8 on the page and in the Redis copy.
 - Two buyers of the last 2 cables at the same moment: one 201, one 409 "Only 0 left of USB-C Cable". The stock never went below 0.
 - Payment service stopped: 503 in 0.011 seconds, and the stock came back.
+- Real Stripe in test mode (rupees accepted): `POST /orders` 201 in 0.59 to 0.73 seconds. Paid with 4242: the invoice came 6 to 7 seconds after `stripe listen` showed the webhook. Expired with Stripe's `/expire`: the cancel email came 2.9 seconds after the call, and the stock came back.
 - Paid: the invoice was in Mailpit 3.74 to 4.04 seconds after the webhook (the checker asks every 5 seconds). Expired: the cancel email came 0.79 to 2.5 seconds after the webhook, and the stock came back.
 - Kafka stopped when Asha paid: the order was CONFIRMED with `sent_at` empty and no email. With Kafka and the catalog back, the invoice came 0.89 seconds after the catalog started.
 - Redis stopped: the order still answered 201 in 0.039 seconds.
