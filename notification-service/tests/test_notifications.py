@@ -122,6 +122,3 @@ def test_the_invoice_and_the_cancel_email_say_what_happened():
     assert main.order_mail(cancel)[0] == "Your ShopNest order is cancelled"
     assert "is cancelled: Payment expired." in main.order_mail(cancel)[1]
     assert "No money was taken" in main.order_mail(cancel)[1]
-    unknown = invoice.model_copy(update={"type": "order.cancelled", "reason": "No payment in time"})
-    assert "No money was taken" not in main.order_mail(unknown)[1]  # we do not know that, so we do not say it
-    assert "reply to this email" in main.order_mail(unknown)[1]

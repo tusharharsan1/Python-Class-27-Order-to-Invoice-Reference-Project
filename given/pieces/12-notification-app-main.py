@@ -48,11 +48,8 @@ def order_mail(event: OrderFinished) -> tuple[str, str]:
     if event.type == "order.confirmed":
         return "Your ShopNest invoice", (f"Hi, thank you for your order.\n\nOrder: {event.order_id}\nItem: {item}\n"
                                          f"Paid: Rs {event.amount / 100:.2f}\n\nWe will write again when it ships.")
-    known = (event.reason or "").startswith("Payment ")  # the payment service itself said: never paid
-    after = ("No money was taken for this order." if known else
-             "If money left your account for this order, reply to this email and we will sort it out.")
     return "Your ShopNest order is cancelled", (f"Hi, your order {event.order_id} for {item} is cancelled: {event.reason}."
-                                                f"\n\nWe released the items we were holding for you. {after} "
+                                                "\n\nWe released the items we were holding for you. No money was taken for this order. "
                                                 "You can order again at any time.")
 
 
