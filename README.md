@@ -40,13 +40,13 @@ bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders --
 Then start the user service on 8001 and the notification service as in the Kafka class, and:
 
 ```bash
-# the pretend Razorpay, in payment-service
-python3 tools/fake_razorpay.py 8099
+# Stripe in test mode, as in the Stripe class: the webhooks come to this laptop
+stripe listen --events checkout.session.completed,checkout.session.expired --forward-to localhost:8002/webhooks/stripe
 
-# the payment service, on 8002. Every value here is made up for the class
+# the payment service, on 8002. Paste your sk_test_ key: nothing shows, and it stays out of the history
 cd payment-service
-export RAZORPAY_BASE_URL=http://localhost:8099 RAZORPAY_KEY_ID=rzp_test_pretend RAZORPAY_KEY_SECRET=pretend-secret
-export RAZORPAY_WEBHOOK_SECRET=whsec-razorpay-demo SERVICE_KEY=class-27-demo-key
+read -rs STRIPE_SECRET_KEY && export STRIPE_SECRET_KEY
+export STRIPE_WEBHOOK_SECRET=$(stripe listen --print-secret) SERVICE_KEY=class-27-demo-key
 uvicorn app.main:app --port 8002
 
 # the catalog, on 8000
@@ -56,7 +56,9 @@ alembic upgrade head
 uvicorn app.main:app
 ```
 
-A real service key lives in a secret store, never in a file.
+A real service key lives in a secret store, never in a file. The catalog asks for a Stripe link. To use Razorpay, start the catalog with `PAYMENT_GATEWAY=RAZORPAY`.
+
+Pay on the Stripe page with the test card `4242 4242 4242 4242`, any future date and any CVC. To see an expired session at once: `curl -u "$STRIPE_SECRET_KEY:" -X POST https://api.stripe.com/v1/checkout/sessions/<cs_test_...>/expire`.
 
 ## Test it
 
@@ -68,12 +70,12 @@ cd notification-service && pytest -q    # 9 tests. Needs nothing
 
 ## The numbers that we measured
 
-On one laptop (Apple M4, Python 3.14, Kafka 4.4.0 with one broker), on 8 December 2026:
+On one laptop (Apple M4, Python 3.14, Kafka 4.4.0 with one broker), on 8 December 2026. The payment steps used the pretend gateways of the payment classes (`payment-service/tools/`), which follow the real APIs, so with real Stripe the payment itself adds about a second:
 
 - `POST /orders` with the payment link: 201 in 0.044 to 0.103 seconds. The stock 10 became 8 on the page and in the Redis copy.
 - Two buyers of the last 2 cables at the same moment: one 201, one 409 "Only 0 left of USB-C Cable". The stock never went below 0.
 - Payment service stopped: 503 in 0.011 seconds, and the stock came back.
-- Paid: the invoice was in Mailpit 4.04 seconds after the webhook. Link expired: the cancel email came in 1.6 to 2.5 seconds, and the stock came back.
+- Paid: the invoice was in Mailpit 3.74 to 4.04 seconds after the webhook (the checker asks every 5 seconds). Expired: the cancel email came 0.79 to 2.5 seconds after the webhook, and the stock came back.
 - Kafka stopped when Asha paid: the order was CONFIRMED with `sent_at` empty and no email. With Kafka and the catalog back, the invoice came 0.89 seconds after the catalog started.
 - Redis stopped: the order still answered 201 in 0.039 seconds.
 - Two catalogs, so two relays, and 40 finished orders: 40 messages, none twice.

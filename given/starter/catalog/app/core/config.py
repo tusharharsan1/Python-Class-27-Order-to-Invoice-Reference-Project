@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     redis_timeout_seconds: float = 0.2  # a slow cache is worse than no cache, so we wait 200 milliseconds and not more
     gemini_api_key: str = ""  # read from the variable GEMINI_API_KEY, never written in a file
     payment_service_url: str = "http://localhost:8002"
+    payment_gateway: str = "STRIPE"  # the gateway of the payment link: STRIPE or RAZORPAY
     service_key: str = ""  # the key between our services: read from the variable SERVICE_KEY, never written in a file
     kafka_servers: str = "localhost:9092"
     hold_minutes: int = 40  # how long an order holds its stock: longer than the payment link (30) and one check (5)

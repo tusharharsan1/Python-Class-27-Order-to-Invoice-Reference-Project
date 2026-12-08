@@ -17,11 +17,13 @@ ASHA = {"sub": "7", "role": "CUSTOMER"}
 LOGIN = {"Authorization": "Bearer any"}  # current_user is replaced in these tests: the header must only be there
 
 
-def payments(status=201, state="PENDING"):
-    """A pretend payment service: POST gives a link, GET /internal gives the state."""
+def payments(status=201, state="PENDING", sent=None):
+    """A pretend payment service: POST gives a link (its body goes into sent), GET /internal gives the state."""
     def answer(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            return httpx.Response(status, json={"id": "pay-1", "payment_url": "https://rzp.io/rzp/test"})
+            if sent is not None:
+                sent.append(json.loads(request.content))
+            return httpx.Response(status, json={"id": "pay-1", "payment_url": "https://checkout.stripe.com/c/pay/cs_test_1"})
         return httpx.Response(200, json={"status": state})
     return httpx.AsyncClient(transport=httpx.MockTransport(answer))
 
@@ -45,9 +47,11 @@ async def stock_of(sessions, product_id):
 
 async def test_an_order_takes_the_stock_and_refreshes_the_copy_in_redis(shop, redis):
     client, sessions, mouse = shop
-    app.state.http = payments()
+    sent = []
+    app.state.http = payments(sent=sent)
     answer = await client.post("/api/v1/orders", headers=LOGIN, json={"product_id": str(mouse), "quantity": 2})
     assert answer.status_code == 201
+    assert sent[0]["gateway"] == "STRIPE" and sent[0]["amount"] == 99800
     assert answer.json()["amount"] == 99800 and answer.json()["status"] == "RESERVED"
     assert await stock_of(sessions, mouse) == 8
     assert json.loads(await redis.get(f"shopnest:product:{mouse}"))["stock"] == 8
