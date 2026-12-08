@@ -18,6 +18,7 @@ class OrderFinished(BaseModel):
     type: str  # order.confirmed or order.cancelled
     order_id: UUID
     user_id: str
+    email: str  # the catalog asked the user service for it when Asha ordered
     title: str
     quantity: int
     amount: int  # in paise

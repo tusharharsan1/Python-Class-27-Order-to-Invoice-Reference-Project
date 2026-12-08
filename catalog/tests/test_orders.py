@@ -17,9 +17,12 @@ ASHA = {"sub": "7", "role": "CUSTOMER"}
 LOGIN = {"Authorization": "Bearer any"}  # current_user is replaced in these tests: the header must only be there
 
 
-def payments(status=201, state="PENDING", sent=None):
-    """A pretend payment service: POST gives a link (its body goes into sent), GET /internal gives the state."""
+def payments(status=201, state="PENDING", sent=None, users=200):
+    """A pretend user and payment service: /users/me gives Asha's email, POST gives a link (its body goes into
+    sent), GET /internal gives the state."""
     def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/users/me"):
+            return httpx.Response(users, json={"id": 7, "email": "asha@example.com", "role": "CUSTOMER"})
         if request.method == "POST":
             if sent is not None:
                 sent.append(json.loads(request.content))
@@ -55,6 +58,15 @@ async def test_an_order_takes_the_stock_and_refreshes_the_copy_in_redis(shop, re
     assert answer.json()["amount"] == 99800 and answer.json()["status"] == "RESERVED"
     assert await stock_of(sessions, mouse) == 8
     assert json.loads(await redis.get(f"shopnest:product:{mouse}"))["stock"] == 8
+    async with sessions() as db:
+        assert (await db.scalars(select(Order))).one().email == "asha@example.com"  # from the user service
+
+
+async def test_a_stopped_user_service_is_503_and_no_stock_is_taken(shop):
+    client, sessions, mouse = shop
+    app.state.http = payments(users=503)
+    answer = await client.post("/api/v1/orders", headers=LOGIN, json={"product_id": str(mouse), "quantity": 2})
+    assert answer.status_code == 503 and await stock_of(sessions, mouse) == 10
 
 
 async def test_not_enough_stock_is_409_and_the_stock_stays(shop):

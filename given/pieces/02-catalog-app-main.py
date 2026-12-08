@@ -1,4 +1,3 @@
-import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
@@ -15,7 +14,6 @@ from app.db.database import engine, get_db
 from app.routers import orders, products, search
 from app.services.ai_service import AiService
 from app.services.embedding_client import EmbeddingClient
-from app.services.order_jobs import run_checker
 
 
 @asynccontextmanager
@@ -28,12 +26,9 @@ async def lifespan(app: FastAPI):
     app.state.redis = from_url(settings.redis_url, decode_responses=True,
                                socket_timeout=settings.redis_timeout_seconds,
                                socket_connect_timeout=settings.redis_timeout_seconds)
-    # one client for the payment service, and the order checker that runs next to the web part
+    # one client for the user service and the payment service, made once, closed once
     app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=1.0))
-    jobs = [asyncio.create_task(run_checker(app))]
     yield
-    for job in jobs:
-        job.cancel()
     await app.state.http.aclose()
     await groq_http.aclose()
     await app.state.embedder.close()

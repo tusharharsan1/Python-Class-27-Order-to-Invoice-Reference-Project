@@ -67,7 +67,7 @@ async def payment_state(http: httpx.AsyncClient, payment_id: str) -> str | None:
 def event_of(order: Order) -> bytes:
     """The order event for the notification service. The same order and status always get the same event id."""
     return json.dumps({"event_id": f"{order.id}:{order.status}", "type": f"order.{order.status.lower()}",
-                       "order_id": str(order.id), "user_id": order.user_id, "title": order.title,
+                       "order_id": str(order.id), "user_id": order.user_id, "email": order.email, "title": order.title,
                        "quantity": order.quantity, "amount": order.amount, "reason": order.reason}).encode()
 
 

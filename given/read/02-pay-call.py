@@ -4,7 +4,7 @@ try:
         f"{settings.payment_service_url}/api/v1/payments",
         headers={"Authorization": authorization, "Idempotency-Key": str(order.id)},
         json={"order_ref": str(order.id), "amount": order.amount, "description": f"{order.quantity} x {order.title}",
-              "gateway": settings.payment_gateway})
+              "gateway": "STRIPE"})
     answer.raise_for_status()
 except httpx.HTTPError as error:
     await finish(order.id, "CANCELLED", "The payment service did not answer", cache)  # the stock goes back

@@ -96,7 +96,7 @@ async def test_after_three_tries_the_message_moves_away_and_the_claim_is_given_b
 
 
 CONFIRMED = (b'{"event_id":"0193a0aa-0000-7000-8000-000000000009:CONFIRMED","type":"order.confirmed",'
-             b'"order_id":"0193a0aa-0000-7000-8000-000000000009","user_id":"7","title":"Wireless Mouse",'
+             b'"order_id":"0193a0aa-0000-7000-8000-000000000009","user_id":"7","email":"priya@example.com","title":"Wireless Mouse",'
              b'"quantity":2,"amount":99800,"reason":null}')
 
 
@@ -104,18 +104,12 @@ def order_message(value: bytes):
     return SimpleNamespace(topic="orders", partition=1, offset=3, key=b"0193a0aa", value=value)
 
 
-async def test_a_confirmed_order_gets_one_invoice_at_the_signup_email(redis, mail):
-    await main.handle_or_move(message(GOOD), DeadLetters())  # the signup fills our small copy of the email
+async def test_a_confirmed_order_gets_one_invoice_at_the_email_in_the_event(redis, mail):
     dead = DeadLetters()
     await main.handle_or_move(order_message(CONFIRMED), dead)
     await main.handle_or_move(order_message(CONFIRMED), dead)  # the relay sent it twice
-    assert mail.emails == ["priya@example.com", "priya@example.com"] and dead.sent == []  # welcome + one invoice
+    assert mail.emails == ["priya@example.com"] and dead.sent == []  # one invoice, no signup needed first
 
-
-async def test_an_order_without_a_known_email_moves_to_the_dead_letter_topic(redis, mail):
-    dead = DeadLetters()
-    await main.handle_or_move(order_message(CONFIRMED), dead)
-    assert mail.emails == [] and dead.sent[0][1]["headers"][1] == ("error", b"LookupError")
 
 
 def test_the_invoice_and_the_cancel_email_say_what_happened():

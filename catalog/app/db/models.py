@@ -44,6 +44,7 @@ class Order(Base):
     __tablename__ = "orders"  # "order" is a word of SQL, so the table has another name
 
     user_id: Mapped[str] = mapped_column(String(64))  # the "sub" of the login token
+    email: Mapped[str] = mapped_column(String(255))  # where the emails of this order go: asked at order time
     product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("product.id"))
     title: Mapped[str] = mapped_column(String(200))  # what she bought, as it was named then: the invoice shows this
     quantity: Mapped[int]

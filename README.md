@@ -2,11 +2,11 @@
 
 Four services of ShopNest at the end of the order class. Python 3.14, FastAPI, async SQLAlchemy, httpx, aiokafka 0.15, Kafka 4.4, MySQL 8, Redis 8 and Mailpit.
 
-- The **catalog** takes an order. In one transaction it locks the product row, takes the stock, saves a RESERVED order and writes the new stock into the Redis copy.
+- The **catalog** takes an order. First it asks the user service for the customer's email (`GET /users/me` with her own token). Then, in one transaction, it locks the product row, takes the stock, saves a RESERVED order and writes the new stock into the Redis copy. The email is kept in the order row.
 - The catalog **calls** the payment service for the payment link, because Asha cannot pay without it. If the payment service does not answer, the stock goes back at once.
 - A **checker** in the catalog asks the payment service every 5 seconds through an internal door with a service key. PAID confirms the order. FAILED, EXPIRED, CANCELLED or a hold of 40 minutes that is over cancels the order and gives the stock back, only once.
 - The **order row is the outbox.** A finished order has `sent_at` empty until a relay sends it to the Kafka topic `orders`. Kafka down loses nothing.
-- The **notification service** reads `orders` and sends the invoice or the cancel email. The same news twice is still one email.
+- The **notification service** reads `orders` and sends the invoice or the cancel email to the email in the event. The same event twice is still one email.
 
 ## What is in it
 
@@ -21,13 +21,13 @@ Four services of ShopNest at the end of the order class. Python 3.14, FastAPI, a
 
 | File that this class added or changed | What it does | Part |
 |---|---|---|
-| `catalog/app/db/models.py`, `migrations/versions/ec5343832cbd_orders.py` | The `orders` table, with `reserved_until` and `sent_at` | starter |
-| `catalog/app/routers/orders.py` | `POST /orders` holds the stock and gets the link. `GET /orders/{id}` for the owner | 4, 6 |
+| `catalog/app/db/models.py`, `migrations/versions/ec5343832cbd_orders.py` | The `orders` table, with `email`, `reserved_until` and `sent_at` | starter |
+| `catalog/app/routers/orders.py` | `POST /orders` asks for the email, holds the stock and gets the link. `GET /orders/{id}` for the owner | 4, 6 |
 | `catalog/app/services/order_jobs.py` | `finish`, the checker and the relay | 6, 8, 9 |
 | `catalog/app/main.py` | Starts the checker and the relay with the catalog | 4, 8, 9 |
 | `payment-service/app/core/security.py` | `from_our_service` checks `X-Service-Key` | 7 |
 | `payment-service/app/routers/payments.py` | `GET /payments/internal/{id}` | 7 |
-| `notification-service/app/events.py`, `app/main.py` | `OrderFinished`, the email copy and the two order emails | 3, 10 |
+| `notification-service/app/events.py`, `app/main.py` | `OrderFinished` with the email, and the two order emails | 10 |
 
 ## Run it
 
@@ -56,16 +56,16 @@ alembic upgrade head
 uvicorn app.main:app
 ```
 
-A real service key lives in a secret store, never in a file. The catalog asks for a Stripe link. To use Razorpay, start the catalog with `PAYMENT_GATEWAY=RAZORPAY`.
+A real service key lives in a secret store, never in a file. The catalog asks for a Stripe link.
 
 Pay on the Stripe page with the test card `4242 4242 4242 4242`, any future date and any CVC. To see an expired session at once: `curl -u "$STRIPE_SECRET_KEY:" -X POST https://api.stripe.com/v1/checkout/sessions/<cs_test_...>/expire`.
 
 ## Test it
 
 ```bash
-cd catalog && pytest -q                 # 141 tests. Needs MySQL and Redis, no Kafka, no payment service
+cd catalog && pytest -q                 # 142 tests. Needs MySQL, no Kafka, no user or payment service
 cd payment-service && pytest -q         # 168 tests
-cd notification-service && pytest -q    # 9 tests. Needs nothing
+cd notification-service && pytest -q    # 8 tests. Needs nothing
 ```
 
 ## The numbers that we measured
@@ -86,4 +86,3 @@ On one laptop (Apple M4, Python 3.14, Kafka 4.4.0 with one broker), on 8 Decembe
 - A payment that comes after the hold is over: the payment service logs that it needs a refund, and nothing does the refund yet. Homework 1.
 - The checker asks once per waiting order. Many orders need a push from the payment service, or one call for many orders.
 - The Redis copy is written before the commit. If MySQL rolls back after the Redis write, the copy is wrong until it ends, about 10 minutes (600 seconds plus up to 59 seconds of jitter).
-- The email copy of the customer lives in Redis. If Redis loses it, the order email goes to the dead-letter topic after three tries.

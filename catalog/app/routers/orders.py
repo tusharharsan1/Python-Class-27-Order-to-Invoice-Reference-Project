@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.core.errors import OrderNotFoundError, OutOfStockError, PaymentServiceError, ProductNotFoundError
+from app.core.errors import (AuthServiceError, OrderNotFoundError, OutOfStockError, PaymentServiceError,
+                             ProductNotFoundError)
 from app.core.security import current_user
 from app.db.database import get_db
 from app.db.models import Order, Product
@@ -24,6 +25,14 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 async def place_order(body: OrderIn, request: Request, authorization: Annotated[str, Header()],
                       user: dict = Depends(current_user), db: AsyncSession = Depends(get_db)):
     cache = ProductCache(request.app.state.redis)
+    # 0. Where do her emails go? We ask the user service with her own token, before we touch the stock.
+    try:
+        me = await request.app.state.http.get(f"{settings.user_service_url}/api/v1/users/me",
+                                             headers={"Authorization": authorization})
+        me.raise_for_status()
+    except httpx.HTTPError as error:
+        raise AuthServiceError("We could not reach your account right now. Please try again.") from error
+
     # 1. One short transaction: lock the product row, take the stock, save the order, refresh the copy in Redis.
     async with db.begin():
         product = await db.get(Product, body.product_id, with_for_update=True,
@@ -33,7 +42,7 @@ async def place_order(body: OrderIn, request: Request, authorization: Annotated[
         if product.stock < body.quantity:
             raise OutOfStockError(f"Only {product.stock} left of {product.title}")
         product.stock -= body.quantity
-        order = Order(user_id=user["sub"], product_id=product.id, title=product.title, quantity=body.quantity,
+        order = Order(user_id=user["sub"], email=me.json()["email"], product_id=product.id, title=product.title, quantity=body.quantity,
                       amount=int(product.price * 100) * body.quantity, status="RESERVED",
                       created_at=utc_now(), reserved_until=utc_now() + timedelta(minutes=settings.hold_minutes))
         db.add(order)
@@ -45,7 +54,7 @@ async def place_order(body: OrderIn, request: Request, authorization: Annotated[
             f"{settings.payment_service_url}/api/v1/payments",
             headers={"Authorization": authorization, "Idempotency-Key": str(order.id)},
             json={"order_ref": str(order.id), "amount": order.amount, "description": f"{order.quantity} x {order.title}",
-                  "gateway": settings.payment_gateway})
+                  "gateway": "STRIPE"})
         answer.raise_for_status()
     except httpx.HTTPError as error:
         await finish(order.id, "CANCELLED", "The payment service did not answer", cache)  # the stock goes back

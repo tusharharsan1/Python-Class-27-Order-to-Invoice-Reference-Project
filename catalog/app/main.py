@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
     app.state.redis = from_url(settings.redis_url, decode_responses=True,
                                socket_timeout=settings.redis_timeout_seconds,
                                socket_connect_timeout=settings.redis_timeout_seconds)
-    # one client for the payment service, and the two order jobs that run next to the web part
+    # one client for the user service and the payment service, and the two order jobs that run next to the web part
     app.state.http = httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=1.0))
     jobs = [asyncio.create_task(run_checker(app)), asyncio.create_task(run_relay())]
     yield

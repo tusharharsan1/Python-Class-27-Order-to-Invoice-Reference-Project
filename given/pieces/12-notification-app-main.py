@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from redis.asyncio import from_url
 
 from app.config import settings
-from app.events import UserRegistered
+from app.events import OrderFinished, UserRegistered
 from app.mailer import send_mail
 from app.topics import make_topic
 
@@ -22,9 +22,10 @@ redis = from_url(settings.redis_url)
 
 async def handle(message) -> None:
     """The work for one message: read the event, send the welcome email."""
+    if message.topic == "orders":
+        return await handle_order(message)
     event = UserRegistered.model_validate_json(message.value)
     log.info("Read the event of user %s from partition %s at offset %s", event.user_id, message.partition, message.offset)
-    await redis.hset("customer-email", str(event.user_id), event.email)  # our own small copy, for the order emails
 
     # Claim this event, like the lock in the Redis class: only the first claim gets an answer.
     done_key = f"welcome:{event.event_id}"
@@ -39,6 +40,36 @@ async def handle(message) -> None:
         await redis.delete(done_key)  # the email did not go: give the claim back, so the next try can send it
         raise
     log.info("Welcome email sent to %s", event.email)
+
+
+def order_mail(event: OrderFinished) -> tuple[str, str]:
+    """The subject and the text of the email for one finished order."""
+    item = f"{event.quantity} x {event.title}"
+    if event.type == "order.confirmed":
+        return "Your ShopNest invoice", (f"Hi, thank you for your order.\n\nOrder: {event.order_id}\nItem: {item}\n"
+                                         f"Paid: Rs {event.amount / 100:.2f}\n\nWe will write again when it ships.")
+    known = (event.reason or "").startswith("Payment ")  # the payment service itself said: never paid
+    after = ("No money was taken for this order." if known else
+             "If money left your account for this order, reply to this email and we will sort it out.")
+    return "Your ShopNest order is cancelled", (f"Hi, your order {event.order_id} for {item} is cancelled: {event.reason}."
+                                                f"\n\nWe released the items we were holding for you. {after} "
+                                                "You can order again at any time.")
+
+
+async def handle_order(message) -> None:
+    """An order is confirmed or cancelled: send the invoice or the cancel email, once."""
+    event = OrderFinished.model_validate_json(message.value)
+    done_key = f"order-mail:{event.event_id}"
+    if not await redis.set(done_key, "sent", nx=True, ex=WEEK):
+        log.info("Already sent for event %s. Skipping.", event.event_id)
+        return
+    subject, text = order_mail(event)
+    try:
+        await asyncio.to_thread(send_mail, event.email, subject, text)
+    except Exception:
+        await redis.delete(done_key)
+        raise
+    log.info("%s sent to %s for order %s", subject, event.email, event.order_id)
 
 
 async def handle_or_move(message, producer: AIOKafkaProducer) -> None:
@@ -66,10 +97,11 @@ async def handle_or_move(message, producer: AIOKafkaProducer) -> None:
 
 async def main() -> None:
     await make_topic(DEAD_LETTERS)
+    await make_topic("orders")
     producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_servers, acks="all", enable_idempotence=True)
     await producer.start()
     consumer = AIOKafkaConsumer(
-        "user.registered",
+        "user.registered", "orders",
         bootstrap_servers=settings.kafka_servers,
         group_id="notification-service",  # the name of our team
         auto_offset_reset="earliest",     # a new team starts at the oldest message, not only at new ones
